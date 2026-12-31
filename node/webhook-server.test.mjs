@@ -79,3 +79,49 @@ test('normalizeMetaPayload parses inbound messages, interactive replies, BSUID, 
   assert.equal(events[1].recipient_bsuid, 'bsuid_recip_2');
   assert.equal(events[1].text, 'Listo, te enviamos el link.');
 });
+
+test('normalizes media attachments in both message channels without altering text or routing', () => {
+  const fixtures = [
+    { type: 'image', image: { id: 'img1', mime_type: 'image/jpeg', caption: 'Photo 📷', sha256: 'unused' } },
+    { type: 'audio', audio: { id: 'aud1', mime_type: 'audio/ogg', voice: true } },
+    { type: 'document', document: { id: 'doc1', mime_type: 'application/pdf', caption: 'Invoice', filename: 'invoice.pdf' } },
+    { type: 'video', video: { id: 'vid1', mime_type: 'video/mp4', caption: 'Demo' } },
+    { type: 'image' },
+    { type: 'text', text: { body: 'Plain text' }, image: { id: 'ignore' } },
+    { type: 'sticker', sticker: { id: 'ignore' } },
+    { type: 'image', image: 'malformed' },
+    { type: 'video', video: { id: 'vid2', mime_type: 42, caption: null } },
+  ];
+  const messages = fixtures.map((item, i) => ({ ...item, id: 'msg' + i, from: 'synthetic-sender', timestamp: '123' }));
+  const echoes = fixtures.map((item, i) => ({ ...item, id: 'echo' + i, from: 'synthetic-owner', to: 'synthetic-recipient', timestamp: '123' }));
+  const events = normalizeMetaPayload({ entry: [{ id: 'waba', changes: [
+    { field: 'messages', value: { metadata: { phone_number_id: 'pn' }, messages } },
+    { field: 'smb_message_echoes', value: { metadata: { phone_number_id: 'pn' }, message_echoes: echoes } },
+  ] }] });
+  assert.equal(events.length, fixtures.length * 2);
+  for (let i = 0; i < events.length; i++) {
+    const index = i % fixtures.length;
+    const event = events[i];
+    const echo = i >= fixtures.length;
+    assert.equal(event.event_type, echo ? 'smb_message_echo' : 'customer_message');
+    assert.equal(event.is_echo, echo);
+    assert.equal(event.message_id, (echo ? 'echo' : 'msg') + index);
+    assert.equal(event.sender_id, echo ? 'synthetic-owner' : 'synthetic-sender');
+    if (echo) assert.equal(event.recipient_id, 'synthetic-recipient');
+    assert.equal(event.text, index === 5 ? 'Plain text' : '');
+    const expected = fixtures[index][fixtures[index].type];
+    if (index < 4) {
+      assert.equal(event.media_id, expected.id);
+      assert.equal(event.mime_type, expected.mime_type);
+      assert.equal(event.caption, expected.caption);
+    } else if (index === 8) {
+      assert.equal(event.media_id, 'vid2');
+      assert.equal(Object.hasOwn(event, 'mime_type'), false);
+      assert.equal(Object.hasOwn(event, 'caption'), false);
+    } else {
+      for (const key of ['media_id', 'mime_type', 'caption']) assert.equal(Object.hasOwn(event, key), false);
+    }
+    if (index === 1) assert.equal(Object.hasOwn(event, 'caption'), false);
+    for (const key of ['sha256', 'filename', 'voice']) assert.equal(Object.hasOwn(event, key), false);
+  }
+});

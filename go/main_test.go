@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"testing"
 )
 
@@ -107,5 +108,62 @@ func TestParseEventsCustomerAndEcho(t *testing.T) {
 func TestParseEventsRejectsInvalidJSON(t *testing.T) {
 	if _, err := parseEvents([]byte(`{not-json`)); err == nil {
 		t.Fatalf("expected invalid JSON to return error")
+	}
+}
+
+func TestParseEventsMediaMetadata(t *testing.T) {
+	fixtures := []struct {
+		kind                    string
+		payload                 string
+		id, mime, caption, text string
+	}{
+		{"image", `"image":{"id":"img1","mime_type":"image/jpeg","caption":"Photo 📷","sha256":"unused"}`, "img1", "image/jpeg", "Photo 📷", ""},
+		{"audio", `"audio":{"id":"aud1","mime_type":"audio/ogg","voice":true}`, "aud1", "audio/ogg", "", ""},
+		{"document", `"document":{"id":"doc1","mime_type":"application/pdf","caption":"Invoice","filename":"invoice.pdf"}`, "doc1", "application/pdf", "Invoice", ""},
+		{"video", `"video":{"id":"vid1","mime_type":"video/mp4","caption":"Demo"}`, "vid1", "video/mp4", "Demo", ""},
+		{"image", `"image":null`, "", "", "", ""},
+		{"text", `"text":{"body":"Plain text"},"image":{"id":"ignore"}`, "", "", "", "Plain text"},
+		{"sticker", `"sticker":{"id":"ignore"}`, "", "", "", ""},
+		{"image", `"image":"malformed"`, "", "", "", ""},
+		{"video", `"video":{"id":"vid2","mime_type":42,"caption":null}`, "vid2", "", "", ""},
+	}
+	for _, f := range fixtures {
+		t.Run(f.kind+"/"+f.id, func(t *testing.T) {
+			message := `{"id":"msg","from":"synthetic-sender","type":"` + f.kind + `","timestamp":"123",` + f.payload + `}`
+			echo := `{"id":"echo","from":"synthetic-owner","to":"synthetic-recipient","type":"` + f.kind + `","timestamp":"123",` + f.payload + `}`
+			raw := []byte(`{"entry":[{"id":"waba","changes":[{"field":"messages","value":{"metadata":{"phone_number_id":"pn"},"messages":[` + message + `]}},{"field":"smb_message_echoes","value":{"metadata":{"phone_number_id":"pn"},"message_echoes":[` + echo + `]}}]}]}`)
+			events, err := parseEvents(raw)
+			if err != nil || len(events) != 2 {
+				t.Fatalf("expected two events: %v %v", events, err)
+			}
+			for i, event := range events {
+				if event.MediaID != f.id || event.MimeType != f.mime || event.Caption != f.caption || event.Text != f.text {
+					t.Fatalf("unexpected media/text fields: %+v", event)
+				}
+				if event.IsEcho != (i == 1) || event.MessageType != f.kind || event.WabaID != "waba" || event.PhoneNumberID != "pn" {
+					t.Fatalf("unexpected routing fields: %+v", event)
+				}
+				if i == 0 && (event.EventType != "customer_message" || event.SenderID != "synthetic-sender" || event.MessageID != "msg") {
+					t.Fatal(event)
+				}
+				if i == 1 && (event.EventType != "smb_message_echo" || event.SenderID != "synthetic-owner" || event.RecipientID != "synthetic-recipient" || event.MessageID != "echo") {
+					t.Fatal(event)
+				}
+				raw, err := json.Marshal(event)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var serialized map[string]interface{}
+				if err := json.Unmarshal(raw, &serialized); err != nil {
+					t.Fatal(err)
+				}
+				for key, expected := range map[string]string{"media_id": f.id, "mime_type": f.mime, "caption": f.caption} {
+					actual, exists := serialized[key]
+					if expected == "" && exists || expected != "" && actual != expected {
+						t.Fatalf("unexpected %s: %v", key, actual)
+					}
+				}
+			}
+		})
 	}
 }

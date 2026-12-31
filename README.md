@@ -3,6 +3,7 @@
 > Production-ready, **zero-dependency** starter kit for official **Meta WhatsApp Business Platform Coexistence** (`Embedded Signup v5/v4`), timing-safe `HMAC-SHA256` (`X-Hub-Signature-256`) webhook verification, `smb_message_echoes` + **BSUID** parsing, and clean forwarding to **n8n / Make / AI agents**.
 
 [![Meta WhatsApp Cloud API](https://img.shields.io/badge/Meta-WhatsApp_Cloud_API_v22.0-25D366?style=flat-square&logo=whatsapp&logoColor=white)](https://angellr21.com/conectar-whatsapp/)
+[![CI](https://github.com/angellr21/whatsapp-coexistence-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/angellr21/whatsapp-coexistence-starter/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/badge/Go-Zero_Dependencies-00ADD8?style=flat-square&logo=go&logoColor=white)](./go/main.go)
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B_Zero_Dependencies-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](./node/webhook-server.mjs)
 [![License: MIT](https://img.shields.io/badge/License-MIT-ADFF1C?style=flat-square)](./LICENSE)
@@ -91,6 +92,20 @@ go run .
   "timestamp": "1797189000"
 }
 ```
+
+---
+
+### Running Tests
+
+```bash
+# Node.js 20+
+node --test node/webhook-server.test.mjs
+
+# Go 1.22+
+cd go && go vet ./... && go test -race -v ./...
+```
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) if you want to add new Meta webhook event normalizers or examples.
 
 ---
 

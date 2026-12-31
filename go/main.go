@@ -15,17 +15,59 @@ import (
 )
 
 type NormalizedEvent struct {
-	EventType      string `json:"event_type"`
-	WabaID         string `json:"waba_id"`
-	PhoneNumberID  string `json:"phone_number_id"`
-	SenderID       string `json:"sender_id"`
-	SenderBSUID    string `json:"sender_bsuid,omitempty"`
-	RecipientID    string `json:"recipient_id,omitempty"`
-	MessageID      string `json:"message_id"`
-	MessageType    string `json:"message_type"`
-	Text           string `json:"text"`
-	IsEcho         bool   `json:"is_echo"`
-	Timestamp      string `json:"timestamp"`
+	EventType     string `json:"event_type"`
+	WabaID        string `json:"waba_id"`
+	PhoneNumberID string `json:"phone_number_id"`
+	SenderID      string `json:"sender_id"`
+	SenderBSUID   string `json:"sender_bsuid,omitempty"`
+	RecipientID   string `json:"recipient_id,omitempty"`
+	MessageID     string `json:"message_id"`
+	MessageType   string `json:"message_type"`
+	Text          string `json:"text"`
+	MediaID       string `json:"media_id,omitempty"`
+	MimeType      string `json:"mime_type,omitempty"`
+	Caption       string `json:"caption,omitempty"`
+	IsEcho        bool   `json:"is_echo"`
+	Timestamp     string `json:"timestamp"`
+}
+
+type mediaAttachment struct {
+	ID       string `json:"id"`
+	MimeType string `json:"mime_type"`
+	Caption  string `json:"caption"`
+}
+
+type messageMedia struct {
+	Image    json.RawMessage `json:"image"`
+	Audio    json.RawMessage `json:"audio"`
+	Document json.RawMessage `json:"document"`
+	Video    json.RawMessage `json:"video"`
+}
+
+func (m messageMedia) attachment(kind string) mediaAttachment {
+	var raw json.RawMessage
+	switch kind {
+	case "image":
+		raw = m.Image
+	case "audio":
+		raw = m.Audio
+	case "document":
+		raw = m.Document
+	case "video":
+		raw = m.Video
+	default:
+		return mediaAttachment{}
+	}
+	// Optional malformed attachment metadata must not discard the entire message.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return mediaAttachment{}
+	}
+	var result mediaAttachment
+	_ = json.Unmarshal(fields["id"], &result.ID)
+	_ = json.Unmarshal(fields["mime_type"], &result.MimeType)
+	_ = json.Unmarshal(fields["caption"], &result.Caption)
+	return result
 }
 
 func verifySignature(raw []byte, header, secret string) bool {
@@ -49,6 +91,7 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 						PhoneNumberID string `json:"phone_number_id"`
 					} `json:"metadata"`
 					Messages []struct {
+						messageMedia
 						ID        string `json:"id"`
 						From      string `json:"from"`
 						FromBSUID string `json:"from_bsuid"`
@@ -59,6 +102,7 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 						} `json:"text"`
 					} `json:"messages"`
 					MessageEchoes []struct {
+						messageMedia
 						ID        string `json:"id"`
 						From      string `json:"from"`
 						To        string `json:"to"`
@@ -81,6 +125,7 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 			pid := ch.Value.Metadata.PhoneNumberID
 			if ch.Field == "messages" {
 				for _, m := range ch.Value.Messages {
+					media := m.attachment(m.Type)
 					out = append(out, NormalizedEvent{
 						EventType:     "customer_message",
 						WabaID:        entry.ID,
@@ -90,6 +135,9 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 						MessageID:     m.ID,
 						MessageType:   m.Type,
 						Text:          m.Text.Body,
+						MediaID:       media.ID,
+						MimeType:      media.MimeType,
+						Caption:       media.Caption,
 						IsEcho:        false,
 						Timestamp:     m.Timestamp,
 					})
@@ -97,6 +145,7 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 			}
 			if ch.Field == "smb_message_echoes" {
 				for _, e := range ch.Value.MessageEchoes {
+					media := e.attachment(e.Type)
 					out = append(out, NormalizedEvent{
 						EventType:     "smb_message_echo",
 						WabaID:        entry.ID,
@@ -106,6 +155,9 @@ func parseEvents(raw []byte) ([]NormalizedEvent, error) {
 						MessageID:     e.ID,
 						MessageType:   e.Type,
 						Text:          e.Text.Body,
+						MediaID:       media.ID,
+						MimeType:      media.MimeType,
+						Caption:       media.Caption,
 						IsEcho:        true,
 						Timestamp:     e.Timestamp,
 					})

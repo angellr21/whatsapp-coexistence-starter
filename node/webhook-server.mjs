@@ -27,6 +27,20 @@ export function verifyMetaSignature(rawBuffer, signatureHeader, appSecret) {
   return crypto.timingSafeEqual(a, b);
 }
 
+// Only expose metadata from the attachment matching the declared message type.
+function mediaMetadata(message) {
+  if (!['image', 'audio', 'document', 'video'].includes(message.type)) return {};
+  const attachment = message[message.type];
+  if (!attachment || typeof attachment !== 'object') return {};
+  const fields = {};
+  for (const [source, target] of [['id', 'media_id'], ['mime_type', 'mime_type'], ['caption', 'caption']]) {
+    if (typeof attachment[source] === 'string' && attachment[source] !== '') {
+      fields[target] = attachment[source];
+    }
+  }
+  return fields;
+}
+
 export function normalizeMetaPayload(payload) {
   const events = [];
   for (const entry of payload?.entry || []) {
@@ -51,6 +65,7 @@ export function normalizeMetaPayload(payload) {
             message_id: msg.id || '',
             message_type: msg.type || 'unknown',
             text: msg.text?.body || msg.button?.text || msg.interactive?.button_reply?.title || '',
+            ...mediaMetadata(msg),
             is_echo: false,
             timestamp: msg.timestamp || ''
           });
@@ -70,6 +85,7 @@ export function normalizeMetaPayload(payload) {
             message_id: echo.id || '',
             message_type: echo.type || 'unknown',
             text: echo.text?.body || '',
+            ...mediaMetadata(echo),
             is_echo: true,
             timestamp: echo.timestamp || ''
           });
